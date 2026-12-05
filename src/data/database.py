@@ -345,17 +345,24 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_done_ppt_pages(self, sub_id: str) -> list[dict]:
-        """Successfully-OCR'd pages, sorted by time. Used by the bucketer."""
+    def get_done_ppt_pages(self, sub_id: str,
+                           include_empty: bool = False) -> list[dict]:
+        """Successfully-OCR'd pages, sorted by time. Used by the bucketer.
+
+        When ``include_empty=True`` (used for multimodal VLM mode), pages whose
+        OCR text is empty (e.g. pure diagrams or handwritten formulas) are kept
+        so their images can still be sent directly to a vision-capable model.
+        """
+        query = (
+            "SELECT page_num, created_sec, text, pptimgurl"
+            " FROM ppt_pages"
+            " WHERE sub_id = ? AND ocr_status = 'done'"
+        )
+        if not include_empty:
+            query += " AND text IS NOT NULL AND text != ''"
+        query += " ORDER BY created_sec"
         with self._lock:
-            rows = self.conn.execute(
-                """SELECT page_num, created_sec, text
-                   FROM ppt_pages
-                   WHERE sub_id = ? AND ocr_status = 'done'
-                     AND text IS NOT NULL AND text != ''
-                   ORDER BY created_sec""",
-                (sub_id,),
-            ).fetchall()
+            rows = self.conn.execute(query, (sub_id,)).fetchall()
         return [dict(r) for r in rows]
 
     def count_pending_ppt_pages(self, sub_id: str) -> int:
