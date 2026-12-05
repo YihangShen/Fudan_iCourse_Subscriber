@@ -164,6 +164,11 @@ class PPTPipeline:
         # submit() joins the thread before reading _prefetched_ocr, which
         # is also what makes the dict handoff thread-safe.
         self._prefetch_threads: dict[str, threading.Thread] = {}
+        # Surviving raw image bytes per sub_id for multimodal VLM summarization.
+        # Bounded to at most current + next prefetched lecture and freed via
+        # release_images() right after summarization.
+        self._kept_images_lock = threading.Lock()
+        self._kept_images: dict[str, dict[int, bytes]] = {}
 
     # ── Public entry points ─────────────────────────────────────────────
 
@@ -186,6 +191,8 @@ class PPTPipeline:
         self._join_prefetch(sub_id)
 
         images, c = self._collect_survivors(client, course_id, sub_id)
+        if images:
+            self._store_kept_images(sub_id, images)
         if self._reporter and (c["inserted"] or c["total"]):
             self._reporter.ppt_pages_registered(c["total"], c["inserted"])
 
@@ -245,6 +252,7 @@ class PPTPipeline:
             images, _ = self._collect_survivors(client, course_id, sub_id)
             if not images:
                 return
+            self._store_kept_images(sub_id, images)
             if self._reporter:
                 self._reporter.ocr_progress_start(sub_id, len(images))
             self._prefetched_ocr[sub_id] = [
@@ -348,6 +356,31 @@ class PPTPipeline:
             "failed": failed, "dedupped": len(dropped_pages),
         }
 
+    def _store_kept_images(self, sub_id: str, images: dict[int, bytes]) -> None:
+        sub_id = str(sub_id)
+        with self._kept_images_lock:
+            bucket = self._kept_images.setdefault(sub_id, {})
+            bucket.update(images)
+
+    def _drop_kept_image(self, sub_id: str, page_num: int) -> None:
+        sub_id = str(sub_id)
+        with self._kept_images_lock:
+            bucket = self._kept_images.get(sub_id)
+            if bucket is not None:
+                bucket.pop(page_num, None)
+
+    def get_kept_images(self, sub_id: str) -> dict[int, bytes]:
+        """Return a shallow copy of surviving raw PPT image bytes for sub_id."""
+        sub_id = str(sub_id)
+        with self._kept_images_lock:
+            return dict(self._kept_images.get(sub_id, {}))
+
+    def release_images(self, sub_id: str) -> None:
+        """Free kept raw PPT image bytes once summarization completes."""
+        sub_id = str(sub_id)
+        with self._kept_images_lock:
+            self._kept_images.pop(sub_id, None)
+
     # ── Worker ──────────────────────────────────────────────────────────
 
     def _ocr_worker(self, sub_id: str, page_num: int,
@@ -376,6 +409,8 @@ class PPTPipeline:
         # cleaned text and (b) is_invalid_page judges content, not chrome.
         cleaned = clean_ppt_text(text)
         status = "invalid" if is_invalid_page(cleaned) else "done"
+        if status == "invalid":
+            self._drop_kept_image(sub_id, page_num)
         self._db.update_ppt_page(sub_id, page_num, cleaned, status)
         if self._reporter:
             self._reporter.ocr_progress_tick(sub_id)
