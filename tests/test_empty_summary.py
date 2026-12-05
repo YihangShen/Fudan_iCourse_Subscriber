@@ -50,6 +50,16 @@ class SummaryValidationTests(unittest.TestCase):
         self.summarizer._call_llm(self.client, 'deepseek-flash', '逻辑', '转录')
         self.assertNotIn('extra_body', self.client.chat.completions.create.call_args.kwargs)
 
+    def test_volc_ark_enables_thinking_for_deepseek(self):
+        self.client.base_url = 'https://ark.cn-beijing.volces.com/api/plan/v3'
+        self.client.chat.completions.create.return_value = response('完整笔记')
+        self.summarizer._call_llm(self.client, 'deepseek-v4.1-flash', '逻辑', '转录')
+        request = self.client.chat.completions.create.call_args.kwargs
+        self.assertEqual(request['extra_body']['thinking']['type'], 'enabled')
+        self.assertEqual(request['extra_body']['reasoning_effort'], 'high')
+        self.assertEqual(request['max_tokens'], 65536)
+        self.assertEqual(request['timeout'], 600)
+
     def test_mailer_rejects_empty_note_before_smtp(self):
         with patch('src.api.emailer.smtplib.SMTP_SSL') as smtp:
             with self.assertRaisesRegex(ValueError, 'empty summary'):
