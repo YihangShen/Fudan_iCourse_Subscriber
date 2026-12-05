@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from src.ai import bucketer
 from src.ai.summarizer import Summarizer, IncompleteSummaryError
 from src.api.emailer import Emailer
 from src.data.database import Database
@@ -59,6 +60,61 @@ class SummaryValidationTests(unittest.TestCase):
         self.assertEqual(request['extra_body']['reasoning_effort'], 'high')
         self.assertEqual(request['max_tokens'], 65536)
         self.assertEqual(request['timeout'], 600)
+
+    def test_vision_provider_sends_multimodal_and_falls_back_to_text(self):
+        self.client.base_url = 'https://ark.cn-beijing.volces.com/api/plan/v3'
+        self.summarizer.providers = [
+            {'name': 'VolcArk', 'models': ['deepseek-v4.1-flash'], 'vision': True}
+        ]
+        self.summarizer._clients = {'VolcArk': self.client}
+        parts = [
+            {'type': 'text', 'text': '[页 1 @ 01:00]'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,AAA', 'detail': 'high'}},
+        ]
+        self.client.chat.completions.create.side_effect = [
+            RuntimeError('image payload rejected'),
+            response('### 讲义\n文本兜底成功'),
+        ]
+        summary, model = self.summarizer.summarize('数电', '转录内容', content_parts=parts)
+        self.assertEqual(model, 'VolcArk/deepseek-v4.1-flash')
+        self.assertIn('文本兜底成功', summary)
+        first_user = self.client.chat.completions.create.call_args_list[0].kwargs['messages'][1]['content']
+        second_user = self.client.chat.completions.create.call_args_list[1].kwargs['messages'][1]['content']
+        self.assertIsInstance(first_user, list)
+        self.assertTrue(any(p.get('type') == 'image_url' for p in first_user))
+        self.assertIsInstance(second_user, str)
+
+    def test_non_vision_provider_ignores_content_parts(self):
+        self.summarizer.providers = [
+            {'name': 'DeepSeek', 'models': ['deepseek-flash'], 'vision': False}
+        ]
+        self.client.chat.completions.create.return_value = response('### 纯文本笔记')
+        parts = [{'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,AAA'}}]
+        summary, _ = self.summarizer.summarize('逻辑', '转录', content_parts=parts)
+        self.assertIn('纯文本笔记', summary)
+        user_msg = self.client.chat.completions.create.call_args.kwargs['messages'][1]['content']
+        self.assertIsInstance(user_msg, str)
+
+    def test_multimodal_bucketer_aligns_and_samples_images(self):
+        pages = [
+            {'page_num': i, 'created_sec': i * 180, 'text': '' if i == 2 else f'第{i}页内容'}
+            for i in range(1, 6)
+        ]
+        raw_imgs = {i: b'fake-bytes' for i in range(1, 6)}
+        segs = [{'start_ms': 0, 'end_ms': 60000, 'text': '老师讲解第一部分'}]
+        with patch.object(bucketer, 'encode_ppt_image', return_value='data:image/jpeg;base64,OK'):
+            text_fb, parts, mode, count = bucketer.assemble_multimodal(
+                '老师讲解第一部分', segs, pages, raw_imgs, max_images=3, detail='high',
+            )
+        self.assertEqual(mode, 'bucketed+vision')
+        self.assertEqual(count, 3)
+        self.assertIsNotNone(parts)
+        self.assertIn('老师讲解第一部分', text_fb)
+        img_parts = [p for p in parts if p.get('type') == 'image_url']
+        self.assertEqual(len(img_parts), 3)
+        self.assertEqual(img_parts[0]['image_url']['detail'], 'high')
+        # First and last pages preserved when downsampling 5 -> 3 (pages 1, 3, 5)
+        self.assertEqual(bucketer.select_vision_page_nums(pages, 3), {1, 3, 5})
 
     def test_mailer_rejects_empty_note_before_smtp(self):
         with patch('src.api.emailer.smtplib.SMTP_SSL') as smtp:
