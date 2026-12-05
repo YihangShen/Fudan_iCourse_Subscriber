@@ -41,6 +41,8 @@ import time
 from typing import TYPE_CHECKING, Optional
 
 from src.ai import bucketer
+from src.ai.ppt_dedup import dedup_text_subset
+from src.api import icourse
 from src.pipeline.ppt_pipeline import PPTPipeline
 from src.ai.transcriber import IncompleteAudioError, NoAudioStreamError
 from src.runtime import config
@@ -104,71 +106,74 @@ class LectureRunner:
                 return None
             return existing["summary"]
 
-        # ── Phase B — submit PPT pipeline (fetch + dedup, no OCR yet) ──
-        # OCR is deferred (defer_ocr=True) so ASR in Phase D gets exclusive
-        # CPU.  OCR will be submitted in Phase E (handle.drain()).
-        ppt_handle = self._ppt.submit(
-            self._client, course_id, sub_id, defer_ocr=True,
-        )
+        try:
+            # ── Phase B — submit PPT pipeline (fetch + dedup, no OCR yet) ──
+            # OCR is deferred (defer_ocr=True) so ASR in Phase D gets exclusive
+            # CPU.  OCR will be submitted in Phase E (handle.drain()).
+            ppt_handle = self._ppt.submit(
+                self._client, course_id, sub_id, defer_ocr=True,
+            )
 
-        # ── Phase C — schedule next lecture's prefetch ─────────────────
-        # Done BEFORE ASR so the next audio download can start filling its
-        # AudioDownloader slot while we transcribe.  Both audio + image
-        # prefetches are idempotent so this is safe to call any time.
-        self._schedule_next(next_info)
+            # ── Phase C — schedule next lecture's prefetch ─────────────────
+            # Done BEFORE ASR so the next audio download can start filling its
+            # AudioDownloader slot while we transcribe.  Both audio + image
+            # prefetches are idempotent so this is safe to call any time.
+            self._schedule_next(next_info)
 
-        # ── Phase D — ASR transcription ────────────────────────────────
-        transcript, transcript_segments = self._get_transcript(
-            existing, course_id, sub_id,
-        )
-        if transcript is None:
-            # _get_transcript already logged + persisted the skip reason.
-            # Still drain the PPT handle: with defer_ocr the OCR jobs are
-            # only submitted at drain() time, so skipping it would leave
-            # the pages 'pending' forever and force the retry run to redo
-            # download + dedup from scratch.
-            ppt_handle.drain()
-            return None
+            # ── Phase D — ASR transcription ────────────────────────────────
+            transcript, transcript_segments = self._get_transcript(
+                existing, course_id, sub_id,
+            )
+            if transcript is None:
+                # _get_transcript already logged + persisted the skip reason.
+                # Still drain the PPT handle: with defer_ocr the OCR jobs are
+                # only submitted at drain() time, so skipping it would leave
+                # the pages 'pending' forever and force the retry run to redo
+                # download + dedup from scratch.
+                ppt_handle.drain()
+                return None
 
-        # ── Phase E — drain remaining OCR work ─────────────────────────
-        ppt_stats = ppt_handle.drain()
-        _ = ppt_stats  # stats are emitted by PPTAsyncHandle.drain via reporter
+            # ── Phase E — drain remaining OCR work ─────────────────────────
+            ppt_stats = ppt_handle.drain()
+            _ = ppt_stats  # stats are emitted by PPTAsyncHandle.drain via reporter
 
-        # ── Phase E2 — kick off next lecture's OCR (runs during LLM) ───
-        # Images were prefetched in Phase C; prefetch_and_ocr spawns a
-        # background thread that collects them, dedups and submits OCR,
-        # so the whole thing genuinely overlaps with this lecture's LLM
-        # wait.  Whatever isn't finished when the LLM returns is absorbed
-        # by the next lecture's own PPTPipeline.submit().
-        if next_info:
-            next_course, next_sub = next_info
-            self._ppt.prefetch_and_ocr(self._client, next_course, next_sub)
+            # ── Phase E2 — kick off next lecture's OCR (runs during LLM) ───
+            # Images were prefetched in Phase C; prefetch_and_ocr spawns a
+            # background thread that collects them, dedups and submits OCR,
+            # so the whole thing genuinely overlaps with this lecture's LLM
+            # wait.  Whatever isn't finished when the LLM returns is absorbed
+            # by the next lecture's own PPTPipeline.submit().
+            if next_info:
+                next_course, next_sub = next_info
+                self._ppt.prefetch_and_ocr(self._client, next_course, next_sub)
 
-        # ── Phase F — bucketed-prompt LLM summary ──────────────────────
-        if not transcript.strip():
-            self._reporter.info("    Empty transcript, skipping summary.")
-            self._release_audio(sub_id)
+            # ── Phase F — bucketed-prompt LLM summary ──────────────────────
+            if not transcript.strip():
+                self._reporter.info("    Empty transcript, skipping summary.")
+                self._release_audio(sub_id)
+                self._db.mark_processed(sub_id)
+                self._db.clear_error(sub_id)
+                return None
+
+            summary = self._summarize(
+                sub_id, course_title, transcript, transcript_segments,
+            )
+            if summary is None:
+                self._release_audio(sub_id)
+                return None
+
+            # ── Phase G — persist + clear errors ───────────────────────────
             self._db.mark_processed(sub_id)
             self._db.clear_error(sub_id)
-            return None
 
-        summary = self._summarize(
-            sub_id, course_title, transcript, transcript_segments,
-        )
-        if summary is None:
+            # ── Phase H — release audio resources (ffmpeg + file) ──────────
             self._release_audio(sub_id)
-            return None
 
-        # ── Phase G — persist + clear errors ───────────────────────────
-        self._db.mark_processed(sub_id)
-        self._db.clear_error(sub_id)
-
-        # ── Phase H — release audio resources (ffmpeg + file) ──────────
-        self._release_audio(sub_id)
-
-        elapsed = time.time() - t_start
-        self._reporter.lecture_done(course_title, sub_title, elapsed)
-        return summary
+            elapsed = time.time() - t_start
+            self._reporter.lecture_done(course_title, sub_title, elapsed)
+            return summary
+        finally:
+            self._ppt.release_images(sub_id)
 
     # ── Internal helpers ────────────────────────────────────────────────
 
@@ -349,20 +354,81 @@ class LectureRunner:
         self._db.update_transcript(sub_id, transcript)
         return transcript, segments
 
+    def _load_vision_images(self, sub_id: str,
+                            deduped_pages: list[dict]) -> dict[int, bytes]:
+        """Collect raw bytes for selected surviving PPT pages.
+
+        Uses in-memory bytes kept by ``PPTPipeline`` first, and falls back to
+        fetching via ``icourse.fetch_ppt_image`` for pages whose OCR finished
+        in a previous run.
+        """
+        page_images = self._ppt.get_kept_images(sub_id)
+        if not deduped_pages or config.PPT_VISION_MAX_IMAGES <= 0:
+            return page_images
+
+        sorted_pages = sorted(
+            deduped_pages, key=lambda p: int(p.get("created_sec", 0)),
+        )
+        candidate_pages = [
+            p for p in sorted_pages
+            if p.get("page_num") is not None
+            and (int(p["page_num"]) in page_images or p.get("pptimgurl"))
+        ]
+        selected_nums = bucketer.select_vision_page_nums(
+            candidate_pages, config.PPT_VISION_MAX_IMAGES,
+        )
+        for p in candidate_pages:
+            pn = int(p["page_num"])
+            if pn not in selected_nums or pn in page_images:
+                continue
+            if p.get("pptimgurl"):
+                img = icourse.fetch_ppt_image(self._client, p)
+                if img:
+                    page_images[pn] = img
+        return page_images
+
     def _summarize(self, sub_id: str, course_title: str, transcript: str,
                    transcript_segments: list[dict] | None) -> Optional[str]:
         try:
-            kept_pages = self._db.get_done_ppt_pages(sub_id)
-            prompt_text, mode = bucketer.assemble(
-                transcript, transcript_segments, kept_pages,
+            use_vision = (
+                config.PPT_VISION_ENABLED
+                and getattr(self._summarizer, "supports_vision", False)
             )
+            content_parts = None
+            img_count = 0
+            if use_vision:
+                kept_pages = self._db.get_done_ppt_pages(
+                    sub_id, include_empty=True,
+                )
+                deduped_pages = dedup_text_subset(kept_pages)
+                page_images = self._load_vision_images(sub_id, deduped_pages)
+                prompt_text, content_parts, mode, img_count = (
+                    bucketer.assemble_multimodal(
+                        transcript,
+                        transcript_segments,
+                        deduped_pages,
+                        page_images,
+                        max_images=config.PPT_VISION_MAX_IMAGES,
+                        max_side=config.PPT_VISION_MAX_SIDE,
+                        quality=config.PPT_VISION_JPEG_QUALITY,
+                        detail=config.PPT_VISION_DETAIL,
+                        already_deduped=True,
+                    )
+                )
+            else:
+                kept_pages = self._db.get_done_ppt_pages(sub_id)
+                prompt_text, mode = bucketer.assemble(
+                    transcript, transcript_segments, kept_pages,
+                )
+
+            img_suffix = f", vision_images={img_count}" if img_count else ""
             self._reporter.info(
                 f"    [Time] Generating summary at "
                 f"{time.strftime('%H:%M:%S')}"
-                f" — mode={mode}, prompt={len(prompt_text)} chars"
+                f" — mode={mode}, prompt={len(prompt_text)} chars{img_suffix}"
             )
             summary, model_used = self._summarizer.summarize(
-                course_title, prompt_text,
+                course_title, prompt_text, content_parts=content_parts,
             )
             self._reporter.info(
                 f"    [OK] Summary by {model_used}: {len(summary)} chars"
@@ -383,5 +449,3 @@ class LectureRunner:
             self._reporter.info(
                 f"    [WARN] audio release failed: {type(e).__name__}: {e}"
             )
-
-
