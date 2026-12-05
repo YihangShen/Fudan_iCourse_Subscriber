@@ -27,15 +27,23 @@ USER_AGENT = (
 # 现的那条；这避免 Summarizer 内部按 name 索引 client 字典时被后写覆盖。
 MODEL_PROVIDERS: list[dict] = [
     {
+        "name": "VolcArk",
+        "api_key_env": "VOLC_ARK_API_KEY",
+        "base_url_env": "VOLC_ARK_BASE_URL",
+        "default_base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+        "models": [
+            "deepseek-v4.1-flash",
+        ],
+    },
+    {
         "name": "DeepSeek",
         "api_key_env": "DEEPSEEK_API_KEY",
         "base_url_env": "DEEPSEEK_BASE_URL",
         "default_base_url": "https://api.deepseek.com",
         "models": [
-            "deepseek-flash"
+            "deepseek-flash",
         ],
-    }
-    
+    },
 ]
 
 
