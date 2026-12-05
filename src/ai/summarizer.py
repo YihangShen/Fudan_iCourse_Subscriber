@@ -38,7 +38,7 @@ SYSTEM_PROMPT = r"""你是大学课程笔记整理助教。把课堂录音转录
 - 公式用 $...$ 和 $$...$$，伪代码放代码块。区分同名但含义不同的符号，保持整篇记号一致。
 
 五、输入形式
-材料可能按“=== 时间段 mm:ss – mm:ss ===”分段，也可能先放完整转录、再按页列出 PPT OCR。保留时间/页码作为判断先后和对齐内容的线索；有助核对疑点时可引用页码或时间段，不要求逐段复刻时间轴。
+材料可能按“=== 时间段 mm:ss – mm:ss ===”分段，也可能先放完整转录、再按页列出 PPT。若材料中附带了 PPT/板书原始截屏图片，公式、符号、上下标、图表、电路图、矩阵和手写板书请直接以图片视觉内容为准；附带的 OCR 文字仅作辅助参考，发生冲突时以图片和课堂上下文为准。保留时间/页码作为判断先后和对齐内容的线索；有助核对疑点时可引用页码或时间段，不要求逐段复刻时间轴。
 """
 
 class IncompleteSummaryError(ValueError):
@@ -66,8 +66,14 @@ class Summarizer:
             for p in self.providers
         }
 
+    @property
+    def supports_vision(self) -> bool:
+        """True if at least one configured provider supports image inputs."""
+        return any(p.get("vision") for p in self.providers)
+
     def _call_llm(self, client: OpenAI, model: str,
-                  title: str, content: str) -> str:
+                  title: str, content: str,
+                  content_parts: list[dict] | None = None) -> str:
         t0 = time.time()
         # A soft sizing guide, not a minimum or a license to invent content.
         target_chars = min(16000, max(1, len(content) // 2))
@@ -91,19 +97,41 @@ class Summarizer:
                 "max_tokens": 65536,
             }
             timeout = 600
+
+        if content_parts:
+            intro = (
+                f"课程：《{title}》。请把下面的课堂材料整理成适合 AI 独立理解的详细讲义。"
+                f"本次篇幅可参考约 {target_chars} 字（含公式和代码，非硬性要求）；"
+                "保留各知识点的条件、符号含义、推导步骤和完整例题。"
+                "本次附带了去重后的课堂 PPT/板书原始截屏图片，公式、符号、上下标、图表、电路图、矩阵与手写板书请直接以图片视觉内容为准；附带的 OCR 文字仅作辅助参考。"
+                "材料不足时可以更短，不要为了达到字数编造内容。\n\n"
+                "<course_material>\n"
+            )
+            user_content: str | list[dict] = [
+                {"type": "text", "text": intro},
+                *content_parts,
+                {"type": "text", "text": "\n</course_material>"},
+            ]
+            img_count = sum(
+                1 for p in content_parts if p.get("type") == "image_url"
+            )
+        else:
+            user_content = (
+                f"课程：《{title}》。请把下面的课堂材料整理成适合 AI 独立理解的详细讲义。"
+                f"本次篇幅可参考约 {target_chars} 字（含公式和代码，非硬性要求）；"
+                "保留各知识点的条件、符号含义、推导步骤和完整例题。"
+                "材料不足时可以更短，不要为了达到字数编造内容。\n\n"
+                f"<course_material>\n{content}\n</course_material>"
+            )
+            img_count = 0
+
         response = client.chat.completions.create(
             model=model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
                     "role": "user",
-                    "content": (
-                        f"课程：《{title}》。请把下面的课堂材料整理成适合 AI 独立理解的详细讲义。"
-                        f"本次篇幅可参考约 {target_chars} 字（含公式和代码，非硬性要求）；"
-                        "保留各知识点的条件、符号含义、推导步骤和完整例题。"
-                        "材料不足时可以更短，不要为了达到字数编造内容。\n\n"
-                        f"<course_material>\n{content}\n</course_material>"
-                    ),
+                    "content": user_content,
                 },
             ],
             # temperature=0.3,
@@ -121,6 +149,7 @@ class Summarizer:
             raise IncompleteSummaryError(f"API did not complete the summary (finish_reason={reason})")
         result = result.strip()
         elapsed = time.time() - t0
+        img_str = f", {img_count} imgs" if img_count else ""
         # Token usage helps explain run cost — every provider's billing is
         # token-based, and rate-limit decisions key off prompt size much
         # more than character count.  Some providers (OpenAI-compatible)
@@ -140,7 +169,7 @@ class Summarizer:
                 else ""
             )
             print(
-                f"[Summarizer] Done ({model}): "
+                f"[Summarizer] Done ({model}{img_str}): "
                 f"{len(content)} chars input → {len(result)} chars output"
                 f" in {elapsed:.0f}s "
                 f"(tokens: prompt={getattr(usage,'prompt_tokens','?')}, "
@@ -148,13 +177,18 @@ class Summarizer:
             )
         else:
             print(
-                f"[Summarizer] Done ({model}): {len(content)} chars input"
+                f"[Summarizer] Done ({model}{img_str}): {len(content)} chars input"
                 f" → {len(result)} chars output in {elapsed:.0f}s"
             )
         return result
 
-    def summarize(self, title: str, content: str) -> tuple[str, str]:
+    def summarize(self, title: str, content: str,
+                  content_parts: list[dict] | None = None) -> tuple[str, str]:
         """Summarize lecture, trying providers in MODEL_PROVIDERS order.
+
+        When ``content_parts`` is supplied and a provider has ``vision=True``,
+        sends multimodal inputs first and falls back to text-only if the
+        multimodal request fails.
 
         Returns (summary, model_used) where model_used is "{provider}/{model}".
 
@@ -167,22 +201,44 @@ class Summarizer:
         errors = []
         for provider in self.providers:
             client = self._clients[provider["name"]]
+            use_vision = bool(content_parts and provider.get("vision"))
             for model in provider["models"]:
                 model_id = f"{provider['name']}/{model}"
-                for attempt in range(2):
-                    try:
-                        result = self._call_llm(client, model, title, content)
-                        return (result, model_id)
-                    except IncompleteSummaryError as e:
-                        print(f"[Summarizer] {model_id} attempt {attempt + 1}/2: {e}")
-                        if attempt == 0:
-                            continue
-                        errors.append(f"{model_id}: {e}")
-                    except Exception as e:
-                        print(f"[Summarizer] {model_id} failed: "
-                              f"{type(e).__name__}: {e}")
-                        errors.append(f"{model_id}: {e}")
-                        break
+                modes = [content_parts, None] if use_vision else [None]
+                for mode_parts in modes:
+                    mode_tag = "multimodal" if mode_parts else "text"
+                    for attempt in range(2):
+                        try:
+                            if mode_parts is not None:
+                                result = self._call_llm(
+                                    client, model, title, content,
+                                    content_parts=mode_parts,
+                                )
+                            else:
+                                result = self._call_llm(
+                                    client, model, title, content,
+                                )
+                            return (result, model_id)
+                        except IncompleteSummaryError as e:
+                            print(
+                                f"[Summarizer] {model_id} ({mode_tag}) "
+                                f"attempt {attempt + 1}/2: {e}"
+                            )
+                            if attempt == 0:
+                                continue
+                            errors.append(f"{model_id} ({mode_tag}): {e}")
+                        except Exception as e:
+                            print(
+                                f"[Summarizer] {model_id} ({mode_tag}) failed: "
+                                f"{type(e).__name__}: {e}"
+                            )
+                            errors.append(f"{model_id} ({mode_tag}): {e}")
+                            break
+                    if mode_parts is not None:
+                        print(
+                            f"[Summarizer] {model_id} multimodal failed, "
+                            "falling back to text-only prompt..."
+                        )
 
         raise RuntimeError(
             "All LLM models failed:\n" + "\n".join(errors)
