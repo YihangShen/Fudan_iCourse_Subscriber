@@ -31,6 +31,7 @@ MODEL_PROVIDERS: list[dict] = [
         "api_key_env": "VOLC_ARK_API_KEY",
         "base_url_env": "VOLC_ARK_BASE_URL",
         "default_base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+        "vision": True,
         "models": [
             "deepseek-v4.1-flash",
         ],
@@ -40,6 +41,7 @@ MODEL_PROVIDERS: list[dict] = [
         "api_key_env": "DEEPSEEK_API_KEY",
         "base_url_env": "DEEPSEEK_BASE_URL",
         "default_base_url": "https://api.deepseek.com",
+        "vision": False,
         "models": [
             "deepseek-flash",
         ],
@@ -55,7 +57,7 @@ def resolve_model_providers() -> list[dict]:
     dict keys on name and would otherwise collide).
 
     Returns:
-        list of {name, api_key, base_url, models}.
+        list of {name, api_key, base_url, models, vision}.
     """
     resolved: list[dict] = []
     by_name: dict[str, dict] = {}
@@ -69,8 +71,10 @@ def resolve_model_providers() -> list[dict]:
         )
         if not base_url:
             continue
+        vision = bool(p.get("vision", False))
         if p["name"] in by_name:
             existing = by_name[p["name"]]
+            existing["vision"] = existing["vision"] or vision
             for m in p["models"]:
                 if m not in existing["models"]:
                     existing["models"].append(m)
@@ -80,6 +84,7 @@ def resolve_model_providers() -> list[dict]:
             "api_key": api_key,
             "base_url": base_url,
             "models": list(p["models"]),
+            "vision": vision,
         }
         resolved.append(entry)
         by_name[p["name"]] = entry
@@ -103,14 +108,14 @@ VIDEO_DIR = os.path.join(DATA_DIR, "videos")
 AUDIO_DIR = os.path.join(DATA_DIR, "audio")  # ffmpeg-decoded f32le scratch buffers
 DB_PATH = os.environ.get("DB_PATH", os.path.join(DATA_DIR, "icourse.db"))
 
-# Sherpa-onnx ASR model directory.  Default: SenseVoice (zh+en+ja+ko+yue, int8).
+# Sherpa-onnx ASR model directory.  Default: FireRed ASR2 CTC (zh+en, int8).
 # ASR_MODEL_DIR is the new name; SENSEVOICE_MODEL_DIR is the legacy env var
 # kept as a fallback so existing CI cache keys keep working.
 ASR_MODEL_DIR = os.environ.get(
     "ASR_MODEL_DIR",
     os.environ.get(
         "SENSEVOICE_MODEL_DIR",
-        "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+        "sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25",
     ),
 )
 SENSEVOICE_MODEL_DIR = ASR_MODEL_DIR  # alias for any straggler imports
@@ -118,12 +123,23 @@ SILERO_VAD_PATH = os.environ.get("SILERO_VAD_PATH", "silero_vad.onnx")
 
 # ASR backend selector — Transcriber dispatches on this.  When changing,
 # ASR_MODEL_DIR must point at a matching sherpa-onnx model bundle:
-#   sensevoice — sherpa-onnx-sense-voice-* (multi-lang CTC, single model)
 #   firered    — sherpa-onnx-fire-red-asr2-ctc-* (CTC, single model.onnx)
+#   sensevoice — sherpa-onnx-sense-voice-* (multi-lang CTC, single model)
 #   zipformer  — sherpa-onnx-zipformer-* (transducer, encoder/decoder/joiner)
-ASR_BACKEND = os.environ.get("ASR_BACKEND", "sensevoice").strip().lower()
+ASR_BACKEND = os.environ.get("ASR_BACKEND", "firered").strip().lower()
 # Inference thread count.  4 fully saturates a 4-vCPU GitHub runner.
 ASR_NUM_THREADS = int(os.environ.get("ASR_NUM_THREADS", "4"))
+
+# Multimodal PPT vision settings: pass deduplicated PPT slide images directly
+# to vision-capable LLM providers (e.g. VolcArk deepseek-v4.1-flash).
+PPT_VISION_ENABLED = (
+    os.environ.get("PPT_VISION_ENABLED", "1").strip().lower()
+    not in ("0", "false", "no")
+)
+PPT_VISION_MAX_IMAGES = int(os.environ.get("PPT_VISION_MAX_IMAGES", "60"))
+PPT_VISION_MAX_SIDE = int(os.environ.get("PPT_VISION_MAX_SIDE", "1280"))
+PPT_VISION_JPEG_QUALITY = int(os.environ.get("PPT_VISION_JPEG_QUALITY", "82"))
+PPT_VISION_DETAIL = os.environ.get("PPT_VISION_DETAIL", "high").strip().lower() or "high"
 
 # ── Scheduler concurrency knobs.  All overridable via env. ────────────────
 # image_pool: image downloads are tiny and IO-bound, 20 saturates bandwidth
