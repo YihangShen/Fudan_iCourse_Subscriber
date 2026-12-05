@@ -72,11 +72,25 @@ class Summarizer:
         # A soft sizing guide, not a minimum or a license to invent content.
         target_chars = min(16000, max(1, len(content) // 2))
         options = {}
-        if (urlparse(str(client.base_url)).hostname == "api.deepseek.com"
+        hostname = (urlparse(str(client.base_url)).hostname or "").lower()
+        timeout = 300
+        if (hostname == "api.deepseek.com"
                 and model.lower().startswith("deepseek")):
             # Notes need the final answer, not a reasoning-only response.
             options = {"extra_body": {"thinking": {"type": "disabled"}},
                        "max_tokens": 32768}
+        elif (hostname.endswith(".volces.com")
+                and model.lower().startswith("deepseek")):
+            # Volcengine Ark Agent Plan DeepSeek 4.1 Flash with thinking enabled.
+            # max_tokens includes both reasoning_tokens and final content.
+            options = {
+                "extra_body": {
+                    "thinking": {"type": "enabled"},
+                    "reasoning_effort": "high",
+                },
+                "max_tokens": 65536,
+            }
+            timeout = 600
         response = client.chat.completions.create(
             model=model,
             messages=[
@@ -93,7 +107,7 @@ class Summarizer:
                 },
             ],
             # temperature=0.3,
-            timeout=300,
+            timeout=timeout,
             **options,
         )
         if not response.choices:
@@ -114,12 +128,23 @@ class Summarizer:
         # plain "no usage" line so the summary still prints.
         usage = getattr(response, "usage", None)
         if usage is not None:
+            details = getattr(usage, "completion_tokens_details", None)
+            reasoning_toks = (
+                details.get("reasoning_tokens")
+                if isinstance(details, dict)
+                else getattr(details, "reasoning_tokens", None)
+            )
+            reasoning_str = (
+                f", reasoning={reasoning_toks}"
+                if reasoning_toks is not None
+                else ""
+            )
             print(
                 f"[Summarizer] Done ({model}): "
                 f"{len(content)} chars input → {len(result)} chars output"
                 f" in {elapsed:.0f}s "
                 f"(tokens: prompt={getattr(usage,'prompt_tokens','?')}, "
-                f"completion={getattr(usage,'completion_tokens','?')})"
+                f"completion={getattr(usage,'completion_tokens','?')}{reasoning_str})"
             )
         else:
             print(
