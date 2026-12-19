@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 jobs:
-  catalog:
+  survey:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -20,17 +20,22 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -q -r requirements.txt
-      - name: Check roster and providers
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: snapshot
+          persist-credentials: false
+      - name: Compare transcript coverage
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          VOLC_ARK_API_KEY: ${{ secrets.VOLC_ARK_API_KEY }}
-        run: python -u semester.py
+        run: |
+          python scripts/db_shard.py reassemble snapshot/data cached.db
+          python -u survey.py
       - uses: actions/upload-artifact@v4
         with:
-          name: catalog
+          name: survey
           path: sealed/*.der
           retention-days: 5
           if-no-files-found: error
