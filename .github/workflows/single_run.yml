@@ -1,4 +1,4 @@
-name: Inspect previous slide processing counts
+name: Verify recording views
 on:
   workflow_dispatch:
     inputs:
@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 jobs:
-  survey:
+  inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,22 +19,17 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -q -r requirements.txt
-      - uses: actions/checkout@v4
-        with:
-          ref: data
-          path: snapshot
-          persist-credentials: false
-      - name: Check slide status
+      - run: pip install -q -r requirements.txt imageio-ffmpeg
+      - name: Verify recording views
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
-        run: |
-          python scripts/db_shard.py reassemble snapshot/data cached.db
-          python -u audit.py
+          UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
+        run: python -u check_views.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: audit
+          name: views
           path: sealed/*.der
-          retention-days: 5
+          retention-days: 2
           if-no-files-found: error
