@@ -22,15 +22,16 @@ def extract(client,url):
         return frames
 
 def gather():
-    lane=int(os.environ['LANE'])
-    time.sleep((lane*30+5-time.time())%210)
-    c=ICourseClient(login_with_retry(max_attempts=3))
+    slots=[int(i) for i in os.environ['SLOTS'].split(',')]
+    assert 1<=len(slots)<=4 and set(slots)<=set(TARGET)
+    c=ICourseClient(login_with_retry(max_attempts=7))
     items=[r for r in attempt(lambda:roster(c,cid))['lectures'] if r['has_playback']]
     assert hashlib.sha256(','.join(str(r['sub_id']) for r in items).encode()).hexdigest()=='6d03954495511717b2171b4c7b43f2de834ff3458c079cae2a6f2ec875de3f38'
-    for k in ([TARGET[0]] if lane==0 else TARGET[lane::6] if lane!=6 else TARGET[6::6]):
+    for k in slots:
         row=items[k-1];sid=str(row['sub_id'])
         best=[]
-        for tr in range(2):
+        for tr in range(3):
+            if tr:time.sleep(25*tr)
             attempt(lambda:_check_session(c))
             opts=attempt(lambda:options(c,sid),[])
             if not opts:continue
@@ -40,7 +41,7 @@ def gather():
             try:frames=extract(c,url)
             except Exception as e:status('error',type(e).__name__);continue
             if len(frames)>len(best):best=frames
-            if len(best)>53:break
+            if len(best)>49 and best[-1][0]>5400:break
         status('done',k,len(best),best[-1][0] if best else -1)
         seal(dict(date=row['date'],kind='教师机位板书截图',frames=best),f'c1-{k:02}')
 if __name__=='__main__':
