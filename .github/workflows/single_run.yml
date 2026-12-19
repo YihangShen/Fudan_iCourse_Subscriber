@@ -1,4 +1,4 @@
-name: Retry missing lectures
+name: Inspect slide coverage
 on:
   workflow_dispatch:
     inputs:
@@ -7,21 +7,10 @@ on:
         required: true
 permissions:
   contents: read
-concurrency:
-  group: semester-retry-20261219
-  cancel-in-progress: false
 jobs:
-  course1:
+  inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 359
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - lane: 0
-            slots: '[0, 4, 14, 24]'
-          - lane: 1
-            slots: '[3, 9, 19]'
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,53 +20,16 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -q -r requirements.txt
-      - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
-
-      - name: Cache ASR models
-        id: cache-models
-        uses: actions/cache@v4
-        with:
-          path: |
-            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
-            silero_vad.onnx
-          key: asr-models-fire-red-asr2-ctc-2026-02-25
-
-      - name: Download ASR models
-        if: steps.cache-models.outputs.cache-hit != 'true'
-        run: |
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
-
-      - name: Cache RapidOCR models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/rapidocr
-          key: rapidocr-onnx-default-v1
-
-      - name: Generate fresh notes
-        timeout-minutes: 338
+      - name: Inspect slide coverage
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          LANE: ${{ matrix.lane }}
-          SLOTS: ${{ matrix.slots }}
-          IMAGE_WORKERS: '3'
-          LANES: '2'
-          COURSE: '0'
-          ROSTER: '6d03954495511717b2171b4c7b43f2de834ff3458c079cae2a6f2ec875de3f38'
-        run: python -u refresh.py
+        run: python -u visual.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: result-0-${{ matrix.lane }}-${{ github.run_attempt }}
+          name: inspect
           path: sealed/*.der
-          retention-days: 14
+          retention-days: 2
           if-no-files-found: error
