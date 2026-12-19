@@ -10,12 +10,12 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 155
     strategy:
       max-parallel: 3
       fail-fast: false
       matrix:
-        lane: [0,1]
+        lane: [0,1,2,3,4,5,6]
     steps:
       - uses: actions/checkout@v4
         with:
