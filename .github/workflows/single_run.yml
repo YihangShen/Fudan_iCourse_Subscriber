@@ -1,4 +1,4 @@
-name: Verify recording views
+name: Capture lecture board frames
 on:
   workflow_dispatch:
     inputs:
@@ -10,7 +10,12 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+    strategy:
+      max-parallel: 3
+      fail-fast: false
+      matrix:
+        lane: [0,1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,16 +25,17 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -q -r requirements.txt imageio-ffmpeg
-      - name: Verify recording views
+      - name: Capture lecture board frames
         env:
+          LANE: ${{ matrix.lane }}
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-        run: python -u check_views.py
+        run: python -u frames.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: views
+          name: frames-${{ matrix.lane }}-${{ github.run_attempt }}
           path: sealed/*.der
-          retention-days: 2
+          retention-days: 5
           if-no-files-found: error
