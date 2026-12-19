@@ -7,10 +7,27 @@ on:
         required: true
 permissions:
   contents: read
+concurrency:
+  group: semester-refresh-20261219
+  cancel-in-progress: false
 jobs:
-  survey:
+  course1:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 359
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: 0
+            slots: '[0, 5, 10, 15, 20, 25]'
+          - lane: 1
+            slots: '[1, 6, 11, 16, 21, 26]'
+          - lane: 2
+            slots: '[2, 7, 12, 17, 22, 27]'
+          - lane: 3
+            slots: '[3, 8, 13, 18, 23, 28]'
+          - lane: 4
+            slots: '[4, 9, 14, 19, 24]'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,22 +37,287 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -q -r requirements.txt
-      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+
+      - name: Cache ASR models
+        id: cache-models
+        uses: actions/cache@v4
         with:
-          ref: data
-          path: snapshot
-          persist-credentials: false
-      - name: Compare transcript coverage
+          path: |
+            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
+            silero_vad.onnx
+          key: asr-models-fire-red-asr2-ctc-2026-02-25
+
+      - name: Download ASR models
+        if: steps.cache-models.outputs.cache-hit != 'true'
+        run: |
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+
+      - name: Cache RapidOCR models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rapidocr
+          key: rapidocr-onnx-default-v1
+
+      - name: Generate fresh notes
+        timeout-minutes: 338
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-        run: |
-          python scripts/db_shard.py reassemble snapshot/data cached.db
-          python -u survey.py
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LANE: ${{ matrix.lane }}
+          SLOTS: ${{ matrix.slots }}
+          IMAGE_WORKERS: '5'
+          LANES: '5'
+          COURSE: '0'
+          ROSTER: '6d03954495511717b2171b4c7b43f2de834ff3458c079cae2a6f2ec875de3f38'
+        run: python -u refresh.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: survey
+          name: result-0-${{ matrix.lane }}-${{ github.run_attempt }}
           path: sealed/*.der
-          retention-days: 5
+          retention-days: 14
+          if-no-files-found: error
+  course2:
+    needs: course1
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 359
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: 0
+            slots: '[0, 5, 10]'
+          - lane: 1
+            slots: '[1, 6, 11]'
+          - lane: 2
+            slots: '[2, 7, 12]'
+          - lane: 3
+            slots: '[3, 8, 13]'
+          - lane: 4
+            slots: '[4, 9]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+
+      - name: Cache ASR models
+        id: cache-models
+        uses: actions/cache@v4
+        with:
+          path: |
+            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
+            silero_vad.onnx
+          key: asr-models-fire-red-asr2-ctc-2026-02-25
+
+      - name: Download ASR models
+        if: steps.cache-models.outputs.cache-hit != 'true'
+        run: |
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+
+      - name: Cache RapidOCR models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rapidocr
+          key: rapidocr-onnx-default-v1
+
+      - name: Generate fresh notes
+        timeout-minutes: 338
+        env:
+          StuId: ${{ secrets.STUID }}
+          UISPsw: ${{ secrets.UISPSW }}
+          UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LANE: ${{ matrix.lane }}
+          SLOTS: ${{ matrix.slots }}
+          IMAGE_WORKERS: '5'
+          LANES: '5'
+          COURSE: '1'
+          ROSTER: 'db528694fe198b71df4512b5556edead0918bcc6b1b498cd2888814831324587'
+        run: python -u refresh.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-1-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: sealed/*.der
+          retention-days: 14
+          if-no-files-found: error
+  course3:
+    needs: course2
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 359
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: 0
+            slots: '[0, 5, 10]'
+          - lane: 1
+            slots: '[1, 6, 11]'
+          - lane: 2
+            slots: '[2, 7, 12]'
+          - lane: 3
+            slots: '[3, 8, 13]'
+          - lane: 4
+            slots: '[4, 9]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+
+      - name: Cache ASR models
+        id: cache-models
+        uses: actions/cache@v4
+        with:
+          path: |
+            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
+            silero_vad.onnx
+          key: asr-models-fire-red-asr2-ctc-2026-02-25
+
+      - name: Download ASR models
+        if: steps.cache-models.outputs.cache-hit != 'true'
+        run: |
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+
+      - name: Cache RapidOCR models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rapidocr
+          key: rapidocr-onnx-default-v1
+
+      - name: Generate fresh notes
+        timeout-minutes: 338
+        env:
+          StuId: ${{ secrets.STUID }}
+          UISPsw: ${{ secrets.UISPSW }}
+          UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LANE: ${{ matrix.lane }}
+          SLOTS: ${{ matrix.slots }}
+          IMAGE_WORKERS: '5'
+          LANES: '5'
+          COURSE: '2'
+          ROSTER: 'da06cf43171d3b216137022ef4ae0dc1d2cdb12681a233634da18100d64f6699'
+        run: python -u refresh.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-2-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: sealed/*.der
+          retention-days: 14
+          if-no-files-found: error
+  course4:
+    needs: course3
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 359
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: 0
+            slots: '[0, 5, 10]'
+          - lane: 1
+            slots: '[1, 6, 11]'
+          - lane: 2
+            slots: '[2, 7, 12]'
+          - lane: 3
+            slots: '[3, 8, 13]'
+          - lane: 4
+            slots: '[4, 9, 14]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+
+      - name: Cache ASR models
+        id: cache-models
+        uses: actions/cache@v4
+        with:
+          path: |
+            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
+            silero_vad.onnx
+          key: asr-models-fire-red-asr2-ctc-2026-02-25
+
+      - name: Download ASR models
+        if: steps.cache-models.outputs.cache-hit != 'true'
+        run: |
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+
+      - name: Cache RapidOCR models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rapidocr
+          key: rapidocr-onnx-default-v1
+
+      - name: Generate fresh notes
+        timeout-minutes: 338
+        env:
+          StuId: ${{ secrets.STUID }}
+          UISPsw: ${{ secrets.UISPSW }}
+          UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LANE: ${{ matrix.lane }}
+          SLOTS: ${{ matrix.slots }}
+          IMAGE_WORKERS: '5'
+          LANES: '5'
+          COURSE: '3'
+          ROSTER: 'c461294be8359d2d1293bc7324ebe19ba6aacb0b18cd217eef700ace0a2c7507'
+        run: python -u refresh.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-3-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: sealed/*.der
+          retention-days: 14
           if-no-files-found: error

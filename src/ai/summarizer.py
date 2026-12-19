@@ -82,9 +82,9 @@ class Summarizer:
         timeout = 300
         if (hostname == "api.deepseek.com"
                 and model.lower().startswith("deepseek")):
-            # Notes need the final answer, not a reasoning-only response.
-            options = {"extra_body": {"thinking": {"type": "disabled"}},
-                       "max_tokens": 32768}
+            options = {"extra_body": {"thinking": {"type":"enabled"}, "reasoning_effort":"high"},
+                       "max_tokens": 65536}
+            timeout = 1150
         elif (hostname.endswith(".volces.com")
                 and model.lower().startswith("deepseek")):
             # Volcengine Ark Agent Plan DeepSeek 4.1 Flash with thinking enabled.
