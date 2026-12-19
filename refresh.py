@@ -49,7 +49,15 @@ def go():
     wait=(lane*30+2-time.time())%period
     time.sleep(wait)
     client=ICourseClient(login_with_retry(max_attempts=3))
-    c=roster(client,cid)
+    for attempt in range(4):
+        try:
+            c=roster(client,cid)
+            break
+        except Exception as e:
+            status('Roster error',type(e).__name__)
+            if attempt==3: raise
+            time.sleep(12*(attempt+1))
+            _check_session(client)
     items=[r for r in c['lectures'] if r['has_playback']]
     fingerprint=hashlib.sha256(','.join(str(r['sub_id']) for r in items).encode()).hexdigest()
     if fingerprint!=os.environ['ROSTER']:
@@ -67,23 +75,23 @@ def go():
             sid=str(r['sub_id'])
             db.insert_lecture(sid,cid,r['sub_title'],r['date'])
             status('Start session',i+1)
-            _check_session(client)
             notes.count=0
             runner.source='none'
-            try:
-                runner.prefetch_first(cid,sid)
-                runner.run(cid,c['title'],r)
-                if db.get_lecture(sid)['error_stage'] in ('no_video','transcribe'):
+            for attempt in range(3):
+                try:
+                    if attempt: time.sleep(25*attempt)
+                    _check_session(client)
+                    runner.prefetch_first(cid,sid)
+                    runner.run(cid,c['title'],r)
+                except Exception as e:
+                    status('Error',type(e).__name__)
+                finally:
                     scheduler.audio_downloader.release(sid)
                     scheduler.image_cache.discard(sid)
-                    time.sleep(5)
-                    _check_session(client)
-                    runner.run(cid,c['title'],r)
-            except Exception as e:
-                status('Error',type(e).__name__)
-            finally:
-                scheduler.audio_downloader.release(sid)
-                scheduler.image_cache.discard(sid)
+                item=db.get_lecture(sid)
+                if item['summary'] or item['error_stage']=='summarize':
+                    break
+                status('Retry check',attempt+1,item['error_stage'])
             row=db.get_lecture(sid)
             out={k:row[k] for k in ['sub_id','sub_title','date','summary','transcript','error_stage','summary_model']}
             out.update(id=cid,source=runner.source,images=notes.count,seconds=int(time.monotonic()-t),
