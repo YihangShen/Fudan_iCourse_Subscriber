@@ -1,4 +1,4 @@
-name: Inspect slide coverage
+name: Verify recording views
 on:
   workflow_dispatch:
     inputs:
@@ -19,17 +19,17 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -q -r requirements.txt
-      - name: Inspect slide coverage
+      - run: pip install -q -r requirements.txt imageio-ffmpeg
+      - name: Verify recording views
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-        run: python -u visual.py
+        run: python -u angles.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: inspect
+          name: angles
           path: sealed/*.der
           retention-days: 2
           if-no-files-found: error
