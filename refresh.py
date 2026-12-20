@@ -48,7 +48,7 @@ def go():
     period=30*int(os.environ['LANES'])
     wait=(lane*30+2-time.time())%period
     time.sleep(wait)
-    client=ICourseClient(login_with_retry(max_attempts=3))
+    client=ICourseClient(login_with_retry(max_attempts=7))
     for attempt in range(4):
         try:
             c=roster(client,cid)
@@ -77,7 +77,7 @@ def go():
             status('Start session',i+1)
             notes.count=0
             runner.source='none'
-            for attempt in range(3):
+            for attempt in range(5):
                 try:
                     if attempt: time.sleep(25*attempt)
                     _check_session(client)
