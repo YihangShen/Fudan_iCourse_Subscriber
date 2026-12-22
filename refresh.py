@@ -59,9 +59,10 @@ def go():
             time.sleep(12*(attempt+1))
             _check_session(client)
     items=[r for r in c['lectures'] if r['has_playback']]
-    fingerprint=hashlib.sha256(','.join(str(r['sub_id']) for r in items).encode()).hexdigest()
-    if fingerprint!=os.environ['ROSTER']:
-        raise ValueError('Roster changed')
+    if not items:
+        status('No playable lecture for requested date')
+        sys.exit(1)
+    if any(x['date']!='2026-12-21' for x in items):raise ValueError
     db=Database('fresh/notes.db')
     db.upsert_course(cid,c['title'],c['teacher'])
     reporter=Reporter()
@@ -69,7 +70,7 @@ def go():
     runner=Run(client,db,scheduler,Transcriber(),notes,reporter)
     failures=[]
     try:
-        for i in json.loads(os.environ['SLOTS']):
+        for i in range(len(items)):
             t=time.monotonic()
             r=items[i]
             sid=str(r['sub_id'])
@@ -96,7 +97,7 @@ def go():
             out={k:row[k] for k in ['sub_id','sub_title','date','summary','transcript','error_stage','summary_model']}
             out.update(id=cid,source=runner.source,images=notes.count,seconds=int(time.monotonic()-t),
                        pages=db.count_total_ppt_pages(sid))
-            seal(out,f'c{n+1}-{i+1:02}')
+            seal(out,f'm{n+1}-{i+1:02}')
             status('Finished',i+1,out['source'],out['seconds'],'sec',out['images'],'imgs',len(out['summary'] or ''),'chars',out['error_stage'])
             if not (out['summary'] or '').strip(): failures.append(i)
     finally:

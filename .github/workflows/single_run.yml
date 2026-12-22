@@ -1,4 +1,4 @@
-name: Complete two outstanding lecture notes
+name: Monday lecture notes
 on:
   workflow_dispatch:
     inputs:
@@ -8,12 +8,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: semester-final-two-20261220
+  group: monday-20261221
   cancel-in-progress: false
 jobs:
-  course1:
+  catalog:
     runs-on: ubuntu-latest
-    timeout-minutes: 359
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,61 +23,30 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -q -r requirements.txt imageio-ffmpeg
-      - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
-
-      - name: Cache ASR models
-        id: cache-models
-        uses: actions/cache@v4
-        with:
-          path: |
-            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
-            silero_vad.onnx
-          key: asr-models-fire-red-asr2-ctc-2026-02-25
-
-      - name: Download ASR models
-        if: steps.cache-models.outputs.cache-hit != 'true'
-        run: |
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
-
-      - name: Cache RapidOCR models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/rapidocr
-          key: rapidocr-onnx-default-v1
-
-      - name: Generate fresh notes
-        timeout-minutes: 327
+      - name: Check Monday availability
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          LANE: '0'
-          SLOTS: '[4]'
-          IMAGE_WORKERS: '3'
-          LANES: '1'
-          COURSE: '0'
-          ROSTER: '6d03954495511717b2171b4c7b43f2de834ff3458c079cae2a6f2ec875de3f38'
-        run: python -u final_two.py
+        run: python -u monday.py list
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: result-0-0-${{ github.run_attempt }}
-          path: sealed/*.der
-          retention-days: 14
+          name: monday-roster
+          path: sealed/monday.der
+          retention-days: 7
           if-no-files-found: error
-  course4:
-    needs: course1
-    if: ${{ !cancelled() }}
+  notes:
+    needs: catalog
     runs-on: ubuntu-latest
     timeout-minutes: 359
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - course: 2
+            lane: 0
+          - course: 1
+            lane: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,17 +92,15 @@ jobs:
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          LANE: '0'
-          SLOTS: '[0]'
+          LANE: ${{ matrix.lane }}
           IMAGE_WORKERS: '3'
-          LANES: '1'
-          COURSE: '3'
-          ROSTER: 'c461294be8359d2d1293bc7324ebe19ba6aacb0b18cd217eef700ace0a2c7507'
-        run: python -u final_two.py
+          LANES: '2'
+          COURSE: ${{ matrix.course }}
+        run: python -u monday.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: result-3-0-${{ github.run_attempt }}
+          name: monday-${{ matrix.course }}-${{ github.run_attempt }}
           path: sealed/*.der
           retention-days: 14
           if-no-files-found: error
