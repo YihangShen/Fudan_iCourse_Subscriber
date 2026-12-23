@@ -1,4 +1,4 @@
-name: Monday lecture notes
+name: Retrieve December 21 exam screenshots
 on:
   workflow_dispatch:
     inputs:
@@ -7,13 +7,10 @@ on:
         required: true
 permissions:
   contents: read
-concurrency:
-  group: monday-20261221
-  cancel-in-progress: false
 jobs:
-  catalog:
+  screenshots:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,85 +19,16 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -q -r requirements.txt imageio-ffmpeg
-      - name: Check Monday availability
+      - run: pip install -q -r requirements.txt
+      - name: Retrieve original iCourse screenshots
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-        run: python -u monday.py list
+        run: python -u exam_screens.py
       - uses: actions/upload-artifact@v4
         with:
-          name: monday-roster
-          path: sealed/monday.der
-          retention-days: 7
-          if-no-files-found: error
-  notes:
-    needs: catalog
-    runs-on: ubuntu-latest
-    timeout-minutes: 359
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - course: 2
-            lane: 0
-          - course: 1
-            lane: 1
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - run: pip install -q -r requirements.txt imageio-ffmpeg
-      - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
-
-      - name: Cache ASR models
-        id: cache-models
-        uses: actions/cache@v4
-        with:
-          path: |
-            sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/
-            silero_vad.onnx
-          key: asr-models-fire-red-asr2-ctc-2026-02-25
-
-      - name: Download ASR models
-        if: steps.cache-models.outputs.cache-hit != 'true'
-        run: |
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          tar xf sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          rm sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25.tar.bz2
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
-
-      - name: Cache RapidOCR models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/rapidocr
-          key: rapidocr-onnx-default-v1
-
-      - name: Generate fresh notes
-        timeout-minutes: 327
-        env:
-          StuId: ${{ secrets.STUID }}
-          UISPsw: ${{ secrets.UISPSW }}
-          UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          LANE: ${{ matrix.lane }}
-          IMAGE_WORKERS: '3'
-          LANES: '2'
-          COURSE: ${{ matrix.course }}
-        run: python -u monday.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: monday-${{ matrix.course }}-${{ github.run_attempt }}
-          path: sealed/*.der
-          retention-days: 14
+          name: december-21-exam-screenshots
+          path: sealed/screens.der
+          retention-days: 2
           if-no-files-found: error
