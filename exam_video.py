@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 import imageio_ffmpeg
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from exam_screens import COURSE, LECTURE
 from main import ICourseClient, login_with_retry
@@ -31,8 +31,17 @@ def grab(client, url, label, start, duration, folder, rate):
         log=(e.stderr or b'').decode(errors='replace')
     stamps=[round(float(t)+start,2) for t in re.findall(r'\[Parsed_showinfo_.*?pts_time:\s*([0-9.]+)',log)]
     files=sorted(folder.glob(f'{label}-*.png'))
-    status(label,len(files))
-    return {f.name:t for f,t in zip(files,stamps)}
+    chosen={}
+    prior=None
+    for f,t in zip(files,stamps):
+        with Image.open(f) as raw:
+            visual=raw.crop((55,140,810,498)).convert('L').resize((330,160))
+        if prior is not None and ImageStat.Stat(ImageChops.difference(prior,visual)).mean[0] < 0.6:
+            continue
+        prior=visual
+        chosen[f.name]=t
+    status(label,len(files),len(chosen))
+    return chosen
 
 def camera_urls(client):
     info=client.get_sub_info(COURSE,LECTURE)
@@ -66,11 +75,9 @@ def main():
         key='4' if '4' in urls else '0'
         url=urls[key]
         windows=[
-            ('aa',5319,8,3), ('ab',5612,12,2),
-            ('ac',5687,23,2), ('ad',5749,23,1),
-            ('ae',5915,28,1), ('af',5967,28,1), ('ag',6043,11,2),
-            ('ba',7441,14,3), ('bb',7481,34,2),
-            ('bc',7547,36,2), ('bd',7581,35,1),
+            ('ax',5325,32,4), ('ay',5619,30,4),
+            ('az',5700,37,4), ('aw',5930,28,3),
+            ('bx',7450,65,3), ('by',7565,57,3),
         ]
         times={}
         with ThreadPoolExecutor(max_workers=3) as pool:
