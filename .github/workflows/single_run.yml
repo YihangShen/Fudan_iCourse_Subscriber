@@ -19,16 +19,16 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -q -r requirements.txt
+      - run: pip install -q -r requirements.txt imageio-ffmpeg
       - name: Retrieve original iCourse screenshots
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-        run: python -u exam_screens.py
+        run: python -u exam_video.py
       - uses: actions/upload-artifact@v4
         with:
-          name: december-21-exam-screenshots
+          name: december-21-recording-probe
           path: sealed/screens.der
           retention-days: 2
           if-no-files-found: error
