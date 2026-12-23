@@ -63,9 +63,19 @@ def main():
     status('Video channel numbers',','.join(urls))
     with tempfile.TemporaryDirectory() as tmp:
         folder=Path(tmp)
+        key='4' if '4' in urls else '0'
+        url=urls[key]
+        windows=[
+            ('aa',5319,8,3), ('ab',5612,12,2),
+            ('ac',5687,23,2), ('ad',5749,23,1),
+            ('ae',5915,28,1), ('af',5967,28,1), ('ag',6043,11,2),
+            ('ba',7441,14,3), ('bb',7481,34,2),
+            ('bc',7547,36,2), ('bd',7581,35,1),
+        ]
         times={}
-        for key in urls:
-            times.update(grab(client,urls[key],f'view{key}',5320,2,folder,1))
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for result in pool.map(lambda w:grab(client,url,w[0],w[1],w[2],folder,w[3]),windows):
+                times.update(result)
         pack(folder,times)
 if __name__=='__main__':
     with open(os.devnull,'w') as sink,contextlib.redirect_stdout(sink),contextlib.redirect_stderr(sink):
