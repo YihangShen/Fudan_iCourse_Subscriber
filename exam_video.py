@@ -74,11 +74,7 @@ def main():
         folder=Path(tmp)
         key='4' if '4' in urls else '0'
         url=urls[key]
-        windows=[
-            ('ax',5325,32,4), ('ay',5619,30,4),
-            ('az',5700,37,4), ('aw',5930,28,3),
-            ('bx',7450,65,3), ('by',7565,57,3),
-        ]
+        windows=[('bz',7514,35,4)]
         times={}
         with ThreadPoolExecutor(max_workers=3) as pool:
             for result in pool.map(lambda w:grab(client,url,w[0],w[1],w[2],folder,w[3]),windows):
