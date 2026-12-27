@@ -1,4 +1,4 @@
-name: Late December lecture notes
+name: Check the recording tracks for December 24
 on:
   workflow_dispatch:
     inputs:
@@ -8,31 +8,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: late-december-20261227
+  group: check-december-24-audio
   cancel-in-progress: false
 jobs:
   notes:
     runs-on: ubuntu-latest
-    timeout-minutes: 359
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - course: 0
-            lecture: '747482'
-            day: '2026-12-22'
-            lane: 0
-            lanes: 3
-          - course: 0
-            lecture: '747496'
-            day: '2026-12-24'
-            lane: 1
-            lanes: 3
-          - course: 3
-            lecture: '735657'
-            day: '2026-12-23'
-            lane: 2
-            lanes: 3
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,23 +53,16 @@ jobs:
           key: rapidocr-onnx-default-v1
 
       - name: Generate fresh notes
-        timeout-minutes: 327
+        timeout-minutes: 16
         env:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          LANE: ${{ matrix.lane }}
-          IMAGE_WORKERS: '3'
-          LANES: ${{ matrix.lanes }}
-          LECTURE_ID: ${{ matrix.lecture }}
-          LECTURE_DAY: ${{ matrix.day }}
-          COURSE: ${{ matrix.course }}
-        run: python -u december_followup.py
+        run: python -u december_audio_check.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: december-${{ matrix.lecture }}-${{ github.run_attempt }}
+          name: december-audio-check
           path: sealed/*.der
           retention-days: 14
           if-no-files-found: error
