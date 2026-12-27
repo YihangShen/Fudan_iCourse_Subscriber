@@ -62,7 +62,7 @@ def go():
     if not items:
         status('No playable lecture for requested date')
         sys.exit(1)
-    if any(x['date']!='2026-12-21' for x in items):raise ValueError
+    if len(items)!=1 or items[0]['date']!=os.environ['LECTURE_DAY']:raise ValueError('Lecture identity changed')
     db=Database('fresh/notes.db')
     db.upsert_course(cid,c['title'],c['teacher'])
     reporter=Reporter()
@@ -96,8 +96,8 @@ def go():
             row=db.get_lecture(sid)
             out={k:row[k] for k in ['sub_id','sub_title','date','summary','transcript','error_stage','summary_model']}
             out.update(id=cid,source=runner.source,images=notes.count,seconds=int(time.monotonic()-t),
-                       pages=db.count_total_ppt_pages(sid))
-            seal(out,f'm{n+1}-{i+1:02}')
+                       pages=db.count_total_ppt_pages(sid),image_source=runner.visual_source if item['summary'] else '无')
+            seal(out,f'lecture-{sid}')
             status('Finished',i+1,out['source'],out['seconds'],'sec',out['images'],'imgs',len(out['summary'] or ''),'chars',out['error_stage'])
             if not (out['summary'] or '').strip(): failures.append(i)
     finally:
