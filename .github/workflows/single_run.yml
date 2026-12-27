@@ -11,47 +11,28 @@ concurrency:
   group: late-december-20261227
   cancel-in-progress: false
 jobs:
-  catalog:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      has_work: ${{ steps.roster.outputs.has_work }}
-      matrix: ${{ fromJSON(needs.catalog.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - run: pip install -q -r requirements.txt imageio-ffmpeg
-      - name: Check recent lecture availability
-        id: roster
-        env:
-          StuId: ${{ secrets.STUID }}
-          UISPsw: ${{ secrets.UISPSW }}
-          UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-        run: python -u december_followup.py list
-      - uses: actions/upload-artifact@v4
-        with:
-          name: december-roster
-          path: sealed/roster.der
-          retention-days: 7
-          if-no-files-found: error
   notes:
-    needs: catalog
-    if: needs.catalog.outputs.has_work == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 359
     strategy:
       fail-fast: false
       matrix:
         include:
-          - course: 2
+          - course: 0
+            lecture: '747482'
+            day: '2026-12-22'
             lane: 0
-          - course: 1
+            lanes: 3
+          - course: 0
+            lecture: '747496'
+            day: '2026-12-24'
             lane: 1
+            lanes: 3
+          - course: 3
+            lecture: '735657'
+            day: '2026-12-23'
+            lane: 2
+            lanes: 3
     steps:
       - uses: actions/checkout@v4
         with:
